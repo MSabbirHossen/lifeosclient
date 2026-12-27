@@ -1,11 +1,21 @@
 import axios from 'axios';
-import { showLoginRequiredToast } from './alerts';
+import { Capacitor } from '@capacitor/core';
+import { showLoginRequired } from './alerts';
+import { resolveApiBaseUrl } from './apiConfig';
+import tokenStore from './authToken';
+import { syncState } from './syncState';
 
-// Determine base API URL: In local development, always route through local Vite proxy (/api -> localhost:5000)
-// In production builds, use VITE_API_URL (e.g. deployed serverless/backend)
-const baseURL = import.meta.env.DEV
-  ? '/api'
-  : (import.meta.env.VITE_API_URL || '/api');
+// Sent on window after every change the server saved.
+export const CHANGE_SAVED = 'lifeos-change-saved';
+const isChange = (config) => ['post', 'put', 'patch', 'delete'].includes(config?.method?.toLowerCase());
+
+// Web dev: Vite proxy (/api -> localhost:5050). Web production: VITE_API_URL or same-origin /api.
+// Native app: the HTTPS production API (see apiConfig.js).
+const baseURL = resolveApiBaseUrl({
+  isDev: import.meta.env.DEV,
+  isNative: Capacitor.isNativePlatform(),
+  env: import.meta.env,
+});
 
 const api = axios.create({
   baseURL,
@@ -108,10 +118,11 @@ api.getCached = async (url, config = {}) => {
 // Request Interceptor: Attach JWT token if present in localStorage
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('lifeos_token');
+    const token = tokenStore.getToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    if (isChange(config)) syncState.started();
     return config;
   },
   (error) => Promise.reject(error)
@@ -121,13 +132,17 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => {
     // Auto invalidate relevant cache on modifying requests (POST, PUT, DELETE, PATCH)
-    const method = response.config?.method?.toLowerCase();
-    if (method && ['post', 'put', 'patch', 'delete'].includes(method)) {
+    if (isChange(response.config)) {
       clearApiCache();
+      // The account's revision after this change, so it isn't taken for another device's.
+      syncState.finished(Number(response.headers?.['x-sync-revision']));
+      window.dispatchEvent(new Event(CHANGE_SAVED));
     }
     return response;
   },
   (error) => {
+    if (isChange(error.config)) syncState.finished();
+
     // Only handle genuine 401 authentication rejections on protected routes
     if (error.response && (error.response.status === 401 || error.response.status === 403)) {
       const url = error.config?.url || '';
@@ -137,11 +152,11 @@ api.interceptors.response.use(
         url.includes('/auth/register') ||
         url.includes('/auth/google');
 
-      const hadToken = !!localStorage.getItem('lifeos_token');
+      const hadToken = tokenStore.hasToken();
 
       // If user had a token that is now invalid/expired, reset credentials
       if (hadToken && !isAuthAttempt) {
-        localStorage.removeItem('lifeos_token');
+        tokenStore.clearToken();
         localStorage.removeItem('lifeos_user');
         clearApiCache();
         if (typeof window !== 'undefined') {
@@ -149,9 +164,9 @@ api.interceptors.response.use(
         }
       }
 
-      // If a guest attempted a mutation without being logged in, prompt them with login toast
+      // If a guest attempted a mutation without being logged in, ask them to sign in
       if (!isAuthAttempt && ['post', 'put', 'patch', 'delete'].includes(method)) {
-        showLoginRequiredToast('save your data');
+        showLoginRequired();
       }
     }
     return Promise.reject(error);
