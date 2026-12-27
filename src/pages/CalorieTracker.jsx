@@ -1,42 +1,30 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { PageHeader } from '../components/PageHeader';
+import { Tile, Big, Meta, Bar, BentoHeader } from '../components/Bento';
+import { pill } from '../components/bentoStyles';
+import { formatLongDate, formatNumber } from '../utils/hijri';
 import { Card } from '../components/Card';
-import { StatCard } from '../components/StatCard';
-import { Button } from '../components/Button';
-import { Modal } from '../components/Modal';
+import { LogHeader, LogList, LogRow } from '../components/Log';
+import { Modal, ModalFooter, ModalForm } from '../components/Modal';
+import { Choices, Field, LabelAction, NumberField, SuggestField, Summary } from '../components/FormKit';
 import { EmptyState } from '../components/EmptyState';
-import { Badge } from '../components/Badge';
 import { LoadingScreen } from '../components/LoadingScreen';
-import { Logo } from '../components/Logo';
 import { DateInput } from '../components/DateInput';
 import api, { getLocalCache, setLocalCache } from '../utils/api';
+import { useSyncRefresh } from '../hooks/useSyncRefresh';
+import { PREFERENCES_APPLIED } from '../utils/preferences';
+import { guestMealsOn, withDayTotals } from '../utils/mealTotals';
 import { notifyCreated, notifyUpdated, notifyDeleted, notifyError, showSuccessToast, confirmDelete, notifyGuestAction } from '../utils/alerts';
 import { useAuth } from '../context/AuthContext';
-import { getFormattedDate, formatDisplayDate } from '../utils/dateHelpers';
+import { getFormattedDate } from '../utils/dateHelpers';
 import {
   Utensils,
   Plus,
   Minus,
-  Trash2,
-  Edit2,
-  Droplets,
-  Flame,
   PieChart as PieChartIcon,
-  Sparkles,
-  Search,
-  Timer,
-  Trophy,
   Calculator,
   BookOpen,
-  AlertCircle,
-  Info,
-  CheckCircle2,
-  ArrowRight,
-  X,
-  Zap,
-  Dumbbell,
-  Scale,
+  ScanLine,
 } from 'lucide-react';
 import { FastingTimer } from '../components/FastingTimer';
 import { getFastingStats, subscribeFastingUpdates } from '../utils/fastingService';
@@ -45,18 +33,12 @@ import {
   getSavedMacroSettings,
 } from '../utils/calorieCalculator';
 import { CalorieCalculatorModal } from '../components/CalorieCalculatorModal';
+import { FoodScanModal } from '../components/FoodScanModal';
 import { MacroDocumentationModal } from '../components/MacroDocumentationModal';
 import { MacroBreakdownCard } from '../components/MacroBreakdownCard';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
 
 const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
-const MEAL_TYPE_CONFIG = {
-  Breakfast: { label: 'Breakfast', icon: '🌅' },
-  Lunch: { label: 'Lunch', icon: '☀️' },
-  Dinner: { label: 'Dinner', icon: '🌙' },
-  Snack: { label: 'Snack', icon: '🍎' },
-};
-
 const POPULAR_STAPLES = [
   {
     name: 'Chicken Breast',
@@ -67,8 +49,7 @@ const POPULAR_STAPLES = [
     proteinPer100g: 31,
     carbsPer100g: 0,
     fatPer100g: 3.6,
-    source: 'USDA Verified',
-    icon: '🍗',
+    source: 'USDA',
   },
   {
     name: 'Boiled Egg',
@@ -79,8 +60,7 @@ const POPULAR_STAPLES = [
     proteinPerPiece: 6.3,
     carbsPerPiece: 0.4,
     fatPerPiece: 4.8,
-    source: 'USDA Verified',
-    icon: '🥚',
+    source: 'USDA',
   },
   {
     name: 'Brown Rice',
@@ -91,8 +71,7 @@ const POPULAR_STAPLES = [
     proteinPer100g: 2.6,
     carbsPer100g: 24,
     fatPer100g: 0.9,
-    source: 'USDA Verified',
-    icon: '🍚',
+    source: 'USDA',
   },
   {
     name: 'Banana',
@@ -103,8 +82,7 @@ const POPULAR_STAPLES = [
     proteinPerPiece: 1.3,
     carbsPerPiece: 27,
     fatPerPiece: 0.3,
-    source: 'USDA Verified',
-    icon: '🍌',
+    source: 'USDA',
   },
   {
     name: 'Oatmeal',
@@ -115,8 +93,7 @@ const POPULAR_STAPLES = [
     proteinPer100g: 16.9,
     carbsPer100g: 66.3,
     fatPer100g: 6.9,
-    source: 'USDA Verified',
-    icon: '🥣',
+    source: 'USDA',
   },
   {
     name: 'Avocado',
@@ -127,22 +104,24 @@ const POPULAR_STAPLES = [
     proteinPerPiece: 3,
     carbsPerPiece: 12,
     fatPerPiece: 22,
-    source: 'USDA Verified',
-    icon: '🥑',
+    source: 'USDA',
   },
 ];
 
 const UNITS = ['piece', 'gram', 'ml', 'cup', 'bowl', 'tablespoon', 'teaspoon'];
+// Grams and ml are counted per 100, everything else per one.
+const isPer100 = (unit) => ['gram', 'g', 'ml'].includes(unit);
 const MACRO_COLORS = ['#6366F1', '#10B981', '#F59E0B']; // Protein (Indigo), Carbs (Emerald), Fat (Amber)
 
 export const CalorieTracker = ({ selectedDate }) => {
-  const { t, isRTL } = useLanguage();
+  const { t, language } = useLanguage();
+  const num = (n) => formatNumber(n, language);
   const { user } = useAuth();
   const activeDate = selectedDate || getFormattedDate();
 
 
-  const [meals, setMeals] = useState(() => getLocalCache(`/meals?date=${activeDate}`)?.data || []);
-  const [summary, setSummary] = useState(() => getLocalCache(`/summary?date=${activeDate}`)?.data || {
+  const [savedMeals, setMeals] = useState(() => getLocalCache(`/meals?date=${activeDate}`)?.data || []);
+  const [savedSummary, setSummary] = useState(() => getLocalCache(`/summary?date=${activeDate}`)?.data || {
     caloriesConsumed: 0,
     dailyCalorieGoal: 2000,
     remainingCalories: 2000,
@@ -152,6 +131,9 @@ export const CalorieTracker = ({ selectedDate }) => {
     waterGlasses: 0,
     waterMl: 0,
   });
+  // The server adds up a user's meals; a guest's are added up here.
+  const meals = useMemo(() => (user ? savedMeals : guestMealsOn(savedMeals, activeDate)), [user, savedMeals, activeDate]);
+  const summary = useMemo(() => (user ? savedSummary : withDayTotals(savedSummary, meals)), [user, savedSummary, meals]);
   const [fastingStats, setFastingStats] = useState(() => getFastingStats());
   const [macroSettings, setMacroSettings] = useState(() => getSavedMacroSettings());
   const [showCalculatorModal, setShowCalculatorModal] = useState(false);
@@ -162,7 +144,7 @@ export const CalorieTracker = ({ selectedDate }) => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingMealId, setEditingMealId] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
+  const [scanFor, setScanFor] = useState(null); // { date, mealType } while the food scanner is open
 
   // Form & Autocomplete State
   const [formMealType, setFormMealType] = useState('Breakfast');
@@ -178,11 +160,11 @@ export const CalorieTracker = ({ selectedDate }) => {
   const [fatPerUnit, setFatPerUnit] = useState(2);
 
   // Autocomplete Suggestions
+  const [otherItems, setOtherItems] = useState([]); // The rest of a meal that has several foods
   const [selectedFoodItem, setSelectedFoodItem] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [searchingSuggestions, setSearchingSuggestions] = useState(false);
-  const [saving, setSaving] = useState(false);
 
   const fetchFrequentFoods = useCallback(async () => {
     try {
@@ -221,6 +203,7 @@ export const CalorieTracker = ({ selectedDate }) => {
     fetchData(true);
     fetchFrequentFoods();
   }, [fetchData, fetchFrequentFoods]);
+  useSyncRefresh(() => fetchData(false), activeDate);
 
   // Subscribe to live Intermittent Fasting (IF) count and streak updates
   useEffect(() => {
@@ -236,8 +219,14 @@ export const CalorieTracker = ({ selectedDate }) => {
     const handleMacroUpdate = (e) => {
       if (e.detail) setMacroSettings(e.detail);
     };
+    // Chosen on another device.
+    const reload = () => setMacroSettings(getSavedMacroSettings());
     window.addEventListener('lifeos_macro_updated', handleMacroUpdate);
-    return () => window.removeEventListener('lifeos_macro_updated', handleMacroUpdate);
+    window.addEventListener(PREFERENCES_APPLIED, reload);
+    return () => {
+      window.removeEventListener('lifeos_macro_updated', handleMacroUpdate);
+      window.removeEventListener(PREFERENCES_APPLIED, reload);
+    };
   }, []);
 
   // Compute live target macros based on daily calorie goal & selected split
@@ -257,30 +246,34 @@ export const CalorieTracker = ({ selectedDate }) => {
       return;
     }
 
+    let stale = false;
     setSearchingSuggestions(true);
     const timer = setTimeout(async () => {
       try {
         const res = await api.get(`/food-items/search?q=${encodeURIComponent(itemName.trim())}`);
+        if (stale) return;
         setSuggestions(res.data || []);
         setShowSuggestions(true);
       } catch (err) {
         console.error('Failed food item search', err);
       } finally {
-        setSearchingSuggestions(false);
+        if (!stale) setSearchingSuggestions(false);
       }
     }, 150);
 
-    return () => clearTimeout(timer);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+      setSearchingSuggestions(false);
+    };
   }, [itemName, selectedFoodItem]);
 
   const handleSelectFoodItem = (item) => {
     setSelectedFoodItem(item);
     setItemName(item.name);
     const itemUnit = item.unit || item.unitType || 'piece';
-    setUnit(itemUnit);
-
-    // Provide empty quantity so placeholder (e.g. 100 or e.g. 1) guides user
-    setQuantity('');
+    setUnit(itemUnit === 'g' ? 'gram' : itemUnit);
+    setQuantity(isPer100(itemUnit) ? '100' : '1');
 
     const isGramOrMl = itemUnit === 'gram' || itemUnit === 'g' || itemUnit === 'ml';
     const cal = item.caloriesPerUnit !== undefined
@@ -316,6 +309,8 @@ export const CalorieTracker = ({ selectedDate }) => {
 
   const handleUnitChange = (newUnit) => {
     setUnit(newUnit);
+    // 100 grams must not become 100 pieces.
+    if (isPer100(newUnit) !== isPerHundred) setQuantity(isPer100(newUnit) ? '100' : '1');
     const isNewGramOrMl = newUnit === 'gram' || newUnit === 'g' || newUnit === 'ml';
 
     if (selectedFoodItem) {
@@ -344,6 +339,7 @@ export const CalorieTracker = ({ selectedDate }) => {
     setProteinPerUnit('');
     setCarbsPerUnit('');
     setFatPerUnit('');
+    setOtherItems([]);
     setSelectedFoodItem(null);
     setShowSuggestions(false);
     setIsModalOpen(true);
@@ -359,9 +355,8 @@ export const CalorieTracker = ({ selectedDate }) => {
       setQuantity(first.quantity ?? '');
       const u = first.unit || 'gram';
       setUnit(u);
-      const isPer100 = u === 'gram' || u === 'g' || u === 'ml';
-      const factor = isPer100 ? (first.quantity || 100) / 100 : (first.quantity || 1);
-      setCalPerUnit(first.calories ? Math.round(first.calories / factor) : 100);
+      const factor = isPer100(u) ? (first.quantity || 100) / 100 : (first.quantity || 1);
+      setCalPerUnit(first.calories ? Math.round((first.calories / factor) * 10) / 10 : 0);
       setProteinPerUnit(first.protein ? Math.round((first.protein / factor) * 10) / 10 : 0);
       setCarbsPerUnit(first.carbs ? Math.round((first.carbs / factor) * 10) / 10 : 0);
       setFatPerUnit(first.fat ? Math.round((first.fat / factor) * 10) / 10 : 0);
@@ -374,13 +369,15 @@ export const CalorieTracker = ({ selectedDate }) => {
       setCarbsPerUnit('');
       setFatPerUnit('');
     }
-    setSelectedFoodItem(null);
+    setOtherItems(meal.items?.slice(1) || []);
+    // Don't search until the name changes.
+    setSelectedFoodItem({ name: meal.items?.[0]?.name || '' });
     setShowSuggestions(false);
     setIsModalOpen(true);
   };
 
   // Check if current unit is scaled per 100 units (grams or ml)
-  const isPerHundred = unit === 'gram' || unit === 'g' || unit === 'ml';
+  const isPerHundred = isPer100(unit);
 
   // Computed Atwater calories from macros
   const atwaterCalculatedCalories = useMemo(() => {
@@ -424,25 +421,11 @@ export const CalorieTracker = ({ selectedDate }) => {
     return Math.round((Number(fatPerUnit) || 0) * factor * 10) / 10;
   }, [fatPerUnit, quantity, isPerHundred]);
 
-  // Live calculated macro percentage split for the portion
-  const portionMacroSplit = useMemo(() => {
-    const pCal = liveItemProtein * 4;
-    const cCal = liveItemCarbs * 4;
-    const fCal = liveItemFat * 9;
-    const totalCal = pCal + cCal + fCal;
-    if (totalCal <= 0) return { proteinPct: 0, carbsPct: 0, fatPct: 0, totalCal: 0 };
-    const pPct = Math.round((pCal / totalCal) * 100);
-    const cPct = Math.round((cCal / totalCal) * 100);
-    const fPct = Math.max(0, 100 - pPct - cPct);
-    return { proteinPct: pPct, carbsPct: cPct, fatPct: fPct, totalCal };
-  }, [liveItemProtein, liveItemCarbs, liveItemFat]);
+  const quickPortions = isPerHundred ? [50, 100, 150, 200, 250, 300] : [0.5, 1, 1.5, 2, 3, 4];
+  const perUnit = (u) => t(isPer100(u) ? 'form.per100' : 'form.perOne').replace('{unit}', t(`form.units.${u}`, u));
+  const unitName = t(`form.units.${unit}`, unit);
 
-  const quickPortions = useMemo(() => {
-    return isPerHundred ? [50, 100, 150, 200, 250, 300] : [0.5, 1, 1.5, 2, 3, 4];
-  }, [isPerHundred]);
-
-  const handleAddMeal = async (e) => {
-    e.preventDefault();
+  const handleAddMeal = async () => {
     if (!itemName.trim()) return;
 
     const finalQuantity = quantity === '' ? (isPerHundred ? 100 : 1) : Number(quantity) || 1;
@@ -454,7 +437,7 @@ export const CalorieTracker = ({ selectedDate }) => {
           name: itemName.trim(),
           quantity: finalQuantity,
           unit,
-          caloriesPerUnit: Number(calPerUnit) || 0,
+          caloriesPerUnit: effectiveCalPerUnit,
           proteinPerUnit: Number(proteinPerUnit) || 0,
           carbsPerUnit: Number(carbsPerUnit) || 0,
           fatPerUnit: Number(fatPerUnit) || 0,
@@ -463,6 +446,7 @@ export const CalorieTracker = ({ selectedDate }) => {
           carbs: liveItemCarbs,
           fat: liveItemFat,
         },
+        ...otherItems,
       ],
     };
 
@@ -474,17 +458,16 @@ export const CalorieTracker = ({ selectedDate }) => {
       };
       if (editingMealId) {
         setMeals((prev) => prev.map((m) => (m._id === editingMealId ? mockMeal : m)));
-        notifyGuestAction('Meal', 'updated');
+        notifyGuestAction();
       } else {
         setMeals((prev) => [mockMeal, ...prev]);
-        notifyGuestAction('Meal', 'logged');
+        notifyGuestAction();
       }
       setIsModalOpen(false);
       setEditingMealId(null);
       return;
     }
 
-    setSaving(true);
     try {
       if (editingMealId) {
         const res = await api.put(`/meals/${editingMealId}`, payload);
@@ -508,8 +491,6 @@ export const CalorieTracker = ({ selectedDate }) => {
     } catch (err) {
       console.error('Failed to save meal', err);
       notifyError(err, 'Failed to save meal');
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -526,16 +507,13 @@ export const CalorieTracker = ({ selectedDate }) => {
     }));
 
     if (!user) {
-      notifyGuestAction('Hydration log', delta > 0 ? '+1 Glass added (+250 ml)' : '-1 Glass removed (-250 ml)');
+      notifyGuestAction();
       return;
     }
 
     try {
       await api.post('/water', { date: activeDate, increment: delta });
-      showSuccessToast(
-        delta > 0 ? '+1 Glass added (+250 ml)' : '-1 Glass removed (-250 ml)',
-        'Hydration Log'
-      );
+      showSuccessToast(t(delta > 0 ? 'toast.glassAdded' : 'toast.glassRemoved'));
       fetchData(false);
     } catch (err) {
       console.error('Failed to update water', err);
@@ -545,22 +523,18 @@ export const CalorieTracker = ({ selectedDate }) => {
   };
 
   const handleDeleteMeal = async (mealId) => {
-    const targetId = mealId || deleteId;
-    if (!targetId) return;
-
-    const isConfirmed = await confirmDelete('Meal');
+    const isConfirmed = await confirmDelete('meal', meals.find((m) => m._id === mealId)?.items?.map((item) => item.name).join(', '));
     if (!isConfirmed) return;
 
-    setDeleteId(null);
-    setMeals((prev) => prev.filter((m) => m._id !== targetId));
+    setMeals((prev) => prev.filter((m) => m._id !== mealId));
 
     if (!user) {
-      notifyGuestAction('Meal', 'deleted');
+      notifyGuestAction();
       return;
     }
 
     try {
-      await api.delete(`/meals/${targetId}`);
+      await api.delete(`/meals/${mealId}`);
       notifyDeleted('Meal');
       fetchData(false);
     } catch (err) {
@@ -571,10 +545,10 @@ export const CalorieTracker = ({ selectedDate }) => {
   };
 
 
-  const caloriePercentage = Math.min(
-    100,
-    Math.round(((summary.caloriesConsumed || 0) / (summary.dailyCalorieGoal || 2000)) * 100)
-  );
+  const consumed = summary.caloriesConsumed || 0;
+  const goal = summary.dailyCalorieGoal || 2000;
+  const isOver = consumed > goal;
+  const proteinTarget = currentMacroTargets?.targetGrams?.protein || 0;
 
   const macroData = [
     { name: 'Protein', value: summary.totalProtein || 0 },
@@ -584,169 +558,156 @@ export const CalorieTracker = ({ selectedDate }) => {
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-fade-in">
-      <PageHeader
-        category={t('categories.nutrition', 'Nutrition & Macros')}
-        title={t('calories.title', 'Calorie & Meal Tracker')}
-        description={`${t('calories.subtitle', 'Manage caloric intake, macronutrient ratios, and dietary goals with precision')} (${formatDisplayDate(activeDate)})`}
-        action={
-          <Button variant="gradient" size="md" icon={Plus} onClick={() => openCreateModal('Breakfast')}>
-            {t('calories.logMeal', 'Log Meal')}
-          </Button>
+      <BentoHeader
+        title={t('body.nutritionTitle', 'Nutrition')}
+        subtitle={formatLongDate(activeDate, language)}
+        actions={
+          <>
+            <button type="button" onClick={() => setScanFor({ date: activeDate, mealType: 'Breakfast' })} className={`${pill.base} ${pill.surface} rounded-full`}>
+              <ScanLine className="w-4 h-4" aria-hidden="true" />
+              {t('foodScan.button')}
+            </button>
+            <button type="button" onClick={() => openCreateModal('Breakfast')} className={`${pill.base} ${pill.primary} rounded-full`}>
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              {t('calories.logMeal', 'Log Meal')}
+            </button>
+          </>
         }
       />
 
-      {/* Top Stat Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 sm:gap-5">
-        <StatCard
-          title={t('dashboard.caloriesToday', 'Calories Consumed')}
-          value={`${summary.caloriesConsumed || 0} kcal`}
-          subtitle={`Goal: ${summary.dailyCalorieGoal || 2000} kcal`}
-          icon={Flame}
-          color="amber"
-        />
-        <StatCard
-          title={t('calories.budgetRemaining', 'Remaining Budget')}
-          value={`${summary.remainingCalories || 0} kcal`}
-          subtitle="Energy balance"
-          icon={Utensils}
-          color="indigo"
-        />
-        <StatCard
-          title={t('calories.protein', 'Total Protein')}
-          value={`${summary.totalProtein || 0}g`}
-          subtitle="Muscle recovery"
-          icon={Sparkles}
-          color="purple"
-        />
-        <StatCard
-          title={t('dashboard.waterToday', 'Water Hydration')}
-          value={`${summary.waterGlasses || 0} Glasses`}
-          subtitle={`${summary.waterMl || 0} ml consumed`}
-          icon={Droplets}
-          color="cyan"
-        />
-        <StatCard
-          title={t('fasting.title', 'IF Completed Fasts')}
-          value={`${fastingStats.completedCount} Done`}
-          subtitle={`${fastingStats.streak}d streak · ${fastingStats.partialCount} partial · ${fastingStats.earlyEndedCount} <20%`}
-          icon={Trophy}
-          color="emerald"
-        />
-      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        {/* Calories against goal */}
+        <Tile tone="indigo" title={t('body.calories', 'Calories')} className="col-span-2 lg:row-span-2">
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-1">
+            <Big className="text-[3rem]">{num(consumed)}</Big>
+            <Meta className="pb-1">/ {num(goal)} kcal</Meta>
+          </div>
+          <Bar value={consumed / goal} color={isOver ? '#D4562A' : 'var(--color-accent)'} height={14} label={t('body.calories', 'Calories')} />
+          <p className="font-heading text-xl font-bold leading-snug">
+            {isOver
+              ? t('body.over', '{n} kcal over your goal').replace('{n}', num(consumed - goal))
+              : t('body.remaining', '{n} kcal left today').replace('{n}', num(goal - consumed))}
+          </p>
+          <div className="flex flex-wrap gap-2 mt-auto">
+            <button type="button" onClick={() => setShowCalculatorModal(true)} className={`${pill.base} ${pill.surface}`}>
+              <Calculator className="w-4 h-4" aria-hidden="true" />
+              {t('body.setBudget', 'Set my budget')}
+            </button>
+            <button type="button" onClick={() => setShowDocsModal(true)} className={`${pill.base} ${pill.surface}`}>
+              <BookOpen className="w-4 h-4" aria-hidden="true" />
+              {t('body.howItWorks', 'How it works')}
+            </button>
+          </div>
+        </Tile>
 
-      {/* Calorie Goal Progress & Hydration Quick Bar */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-7">
-        {/* Calorie Progress Card */}
-        <Card
-          hover
-          title="Daily Calorie Budget"
-          subtitle="Intake progress against goal"
-          icon={Flame}
-          className="lg:col-span-2"
-          badge={
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <Button
-                variant="ghost"
-                size="xs"
-                icon={BookOpen}
-                onClick={() => setShowDocsModal(true)}
-                className="text-secondary hover:text-primary text-[11px] cursor-pointer"
-                title="Read Calorie & Macro Science Documentation"
-              >
-                Science Docs
-              </Button>
-              <Button
-                variant="outline"
-                size="xs"
-                icon={Calculator}
-                onClick={() => setShowCalculatorModal(true)}
-                className="font-bold text-[11px] cursor-pointer"
-                title="Calculate Personal Body Calorie Budget (Mifflin-St Jeor)"
-              >
-                Calculate Body Budget
-              </Button>
+        {/* Protein */}
+        <Tile tone="coral" title={t('body.protein', 'Protein')}>
+          <Big>{num(summary.totalProtein)}g</Big>
+          <Bar value={proteinTarget ? (summary.totalProtein || 0) / proteinTarget : 0} color="#D4562A" label={t('body.protein', 'Protein')} />
+          <Meta>{t('body.ofTarget', 'of {n}g target').replace('{n}', num(proteinTarget))}</Meta>
+        </Tile>
+
+        {/* Intermittent fasting record */}
+        <Tile title={t('body.ifFasts', 'IF fasts')}>
+          <Big>{num(fastingStats.completedCount)}</Big>
+          <Meta className="mt-auto text-muted">
+            {t('body.ifHint', '{s}-day streak · {p} partial').replace('{s}', num(fastingStats.streak)).replace('{p}', num(fastingStats.partialCount))}
+          </Meta>
+        </Tile>
+
+        {/* Water */}
+        <Tile tone="teal" title={t('body.water', 'Water')} className="col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <Big>{(summary.waterGlasses === 1 ? t('body.glassOne', '{n} glass') : t('body.glasses', '{n} glasses')).replace('{n}', num(summary.waterGlasses))}</Big>
+              <Meta>{num(summary.waterMl)} ml</Meta>
             </div>
-          }
-        >
-          <div className="space-y-4 pt-2">
-            <div className="flex items-center justify-between text-xs font-bold">
-              <span className="text-secondary">Progress: {caloriePercentage}%</span>
-              <span className="text-primary">{summary.caloriesConsumed || 0} / {summary.dailyCalorieGoal || 2000} kcal</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleWaterAction(-1)}
+                disabled={!summary.waterGlasses || summary.waterGlasses <= 0}
+                className={`${pill.base} ${pill.surface} w-11 px-0 disabled:opacity-40 disabled:cursor-not-allowed`}
+                aria-label={t('body.removeGlass', 'Remove a glass')}
+                title={t('body.removeGlass', 'Remove a glass')}
+              >
+                <Minus className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button type="button" onClick={() => handleWaterAction(1)} className={`${pill.base} ${pill.teal}`}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                {t('body.addGlass', 'Glass')}
+              </button>
             </div>
-            <div className="w-full h-3.5 bg-subtle rounded-full overflow-hidden border border-theme p-0.5">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${(summary.caloriesConsumed || 0) > (summary.dailyCalorieGoal || 2000)
-                  ? 'bg-rose-500'
-                  : 'bg-gradient-to-r from-indigo-500 to-purple-600'
-                  }`}
-                style={{ width: `${caloriePercentage}%` }}
+          </div>
+          <div className="flex gap-1.5 flex-wrap" aria-hidden="true">
+            {Array.from({ length: Math.max(8, summary.waterGlasses || 0) }).map((_, idx) => (
+              <span
+                key={idx}
+                className={`w-4 h-7 rounded-lg transition-colors ${idx < (summary.waterGlasses || 0) ? 'bg-[#0F7A6B]' : 'bg-[color-mix(in_srgb,currentColor_16%,transparent)]'}`}
               />
-            </div>
+            ))}
           </div>
-        </Card>
-
-        {/* Water Hydration Interactive Tracker */}
-        <Card hover title="Hydration Counter" subtitle="Track every glass of water" icon={Droplets}>
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-2xl font-extrabold text-primary tracking-tight">
-                  {summary.waterGlasses || 0} <span className="text-xs font-medium text-secondary">Glasses</span>
-                </div>
-                <span className="text-xs text-secondary font-medium">{summary.waterMl || 0} ml logged</span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleWaterAction(-1)}
-                  disabled={!summary.waterGlasses || summary.waterGlasses <= 0}
-                  className="p-2 rounded-xl bg-subtle text-secondary hover:text-primary hover:bg-surface border border-theme transition-all duration-150 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
-                  title="Remove 1 Glass"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <Button variant="primary" size="sm" icon={Plus} onClick={() => handleWaterAction(1)}>
-                  +1 Glass
-                </Button>
-              </div>
-            </div>
-
-            {/* Visual Glass Dots */}
-            <div className="flex gap-1.5 flex-wrap pt-1">
-              {Array.from({ length: Math.max(8, summary.waterGlasses || 0) }).map((_, idx) => (
-                <span
-                  key={idx}
-                  className={`w-3.5 h-6 rounded-md border transition-all duration-200 ${idx < (summary.waterGlasses || 0)
-                    ? 'bg-cyan-500 border-cyan-400 shadow-sm shadow-cyan-500/25 scale-105'
-                    : 'bg-subtle border-theme opacity-40'
-                    }`}
-                />
-              ))}
-            </div>
-          </div>
-        </Card>
+        </Tile>
       </div>
 
-      {/* Macronutrient Budget & Intake Breakdown (Taken vs Yet to Take) */}
-      <MacroBreakdownCard
-        summary={summary}
-        macroTargets={currentMacroTargets}
-        onOpenCalculator={() => setShowCalculatorModal(true)}
-        onOpenDocs={() => setShowDocsModal(true)}
-      />
-
-      {/* Dynamic Intermittent Fasting Timer */}
-      <FastingTimer />
-
-      {/* Macronutrient Chart & Meal Log Sections */}
+      {/* What was eaten, then what it adds up to */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-7">
-        {/* Macro Distribution Donut */}
-        <Card hover title="Macronutrient Split" subtitle="Protein, Carbs, and Fat breakdown" icon={PieChartIcon}>
+        {/* Meals List */}
+        <div className="lg:col-span-2 space-y-4">
+          <LogHeader title={t('logs.meals')} count={meals.length} />
+
+          {loading ? (
+            <LoadingScreen fullScreen={false} size="md" />
+          ) : meals.length === 0 ? (
+            <EmptyState
+              icon={Utensils}
+              title={t('logs.noMeals')}
+              description={t('logs.noMealsHint')}
+              actionText={t('calories.logMeal')}
+              onAction={() => openCreateModal('Breakfast')}
+            />
+          ) : (
+            <LogList>
+              {meals.map((meal) => {
+                const items = meal.items || [];
+                const sum = (field) => num(Math.round(items.reduce((total, item) => total + (Number(item[field]) || 0), 0)));
+                return (
+                  <LogRow
+                    key={meal._id}
+                    icon={Utensils}
+                    tone="teal"
+                    title={t(`calories.${(meal.mealType || '').toLowerCase()}`, meal.mealType)}
+                    value={`${num(meal.totalCalories)} ${t('common.calories')}`}
+                    onEdit={() => handleEditMeal(meal)}
+                    onDelete={() => handleDeleteMeal(meal._id)}
+                  >
+                    <ul className="m-0 p-0 list-none text-sm text-secondary">
+                      {items.map((item, idx) => (
+                        <li key={idx} className="flex justify-between gap-3">
+                          <span className="min-w-0 break-words">
+                            <bdi>{item.name}</bdi> <span className="text-muted">· {num(item.quantity)} {t(`form.units.${item.unit}`, item.unit)}</span>
+                          </span>
+                          {items.length > 1 && <span className="shrink-0 tabular-nums text-muted">{num(item.calories)}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-[13px] text-muted">
+                      {t('logs.macros').replace('{p}', sum('protein')).replace('{c}', sum('carbs')).replace('{f}', sum('fat'))}
+                    </p>
+                  </LogRow>
+                );
+              })}
+            </LogList>
+          )}
+        </div>
+
+        {/* Macro donut. Phones skip it: the macro cards above say the same. */}
+        <div className="hidden lg:block">
+        <Card hover title="Macros" subtitle="Protein, carbs and fat" icon={PieChartIcon}>
           {macroData.length === 0 ? (
-            <div className="h-48 flex flex-col items-center justify-center text-xs text-secondary italic bg-subtle/50 rounded-xl border border-dashed border-theme mt-2">
+            <div className="h-48 flex flex-col items-center justify-center text-xs text-secondary italic bg-subtle/50 rounded-2xl border border-dashed border-theme mt-2">
               <PieChartIcon className="w-7 h-7 text-muted mb-1 stroke-1" />
-              No macronutrients recorded today.
+              No protein, carbs or fat logged today.
             </div>
           ) : (
             <div className="h-52 w-full mt-2">
@@ -774,530 +735,155 @@ export const CalorieTracker = ({ selectedDate }) => {
                       fontSize: '12px',
                     }}
                   />
-                  <Legend />
+                  <Legend formatter={(val) => <span className="text-[13px] font-semibold text-primary">{val}</span>} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
           )}
         </Card>
-
-        {/* Meals List */}
-        <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-primary tracking-tight">Today's Meals</h2>
-            <span className="text-xs font-semibold text-secondary">{meals.length} meals logged</span>
-          </div>
-
-          {loading ? (
-            <LoadingScreen fullScreen={false} message="Loading meals..." size="md" />
-          ) : meals.length === 0 ? (
-            <EmptyState
-              icon={Utensils}
-              title="No meals logged today"
-              description="Log your breakfast, lunch, dinner or snack with accurate unit calculations."
-              actionText="Log Meal"
-              onAction={() => openCreateModal('Breakfast')}
-            />
-          ) : (
-            <div className="space-y-3.5">
-              {meals.map((meal) => (
-                <Card
-                  key={meal._id}
-                  hover
-                  bottomAction={
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        onClick={() => handleEditMeal(meal)}
-                        className="p-1.5 rounded-lg bg-surface border border-theme text-secondary hover:text-accent hover:border-accent/40 hover:bg-accent/10 shadow-xs transition-all cursor-pointer"
-                        title="Edit Meal"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteMeal(meal._id)}
-                        className="p-1.5 rounded-lg bg-surface border border-theme text-secondary hover:text-rose-600 hover:border-rose-500/40 hover:bg-rose-500/10 shadow-xs transition-all cursor-pointer"
-                        title="Delete Meal"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  }
-                >
-                  <div className="space-y-3 pb-2">
-                    <div className="flex items-center justify-between">
-                      <Badge variant="primary" size="sm" dot>
-                        {meal.mealType}
-                      </Badge>
-                      <span className="text-sm font-extrabold text-primary">
-                        {meal.totalCalories} kcal
-                      </span>
-                    </div>
-
-                    {/* Meal Items List */}
-                    <div className="space-y-1.5 pt-1">
-                      {meal.items?.map((item, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-subtle border border-theme"
-                        >
-                          <span className="font-bold text-primary">
-                            {item.quantity} {item.unit} {item.name}
-                          </span>
-                          <span className="text-secondary font-semibold">
-                            {item.calories} kcal · {item.protein}g P · {item.carbs}g C · {item.fat}g F
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </Card>
-              ))}
-            </div>
-          )}
         </div>
       </div>
+
+      {/* Macronutrient Budget & Intake Breakdown (Taken vs Yet to Take) */}
+      <MacroBreakdownCard
+        summary={summary}
+        macroTargets={currentMacroTargets}
+        onOpenCalculator={() => setShowCalculatorModal(true)}
+        onOpenDocs={() => setShowDocsModal(true)}
+      />
+
+      {/* Dynamic Intermittent Fasting Timer */}
+      <FastingTimer />
 
       {/* Log / Edit Meal Modal */}
       <Modal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title={editingMealId ? t('calories.editMeal') : t('calories.logMeal')}
-        subtitle={editingMealId ? t('calories.editMealSubtitle') : t('calories.logMealSubtitle')}
-        maxWidth="max-w-5xl"
+        subtitle={editingMealId ? undefined : t('calories.logMealSubtitle')}
+        icon={Utensils}
+        tone="coral"
+        size="md"
       >
-        <form onSubmit={handleAddMeal} className="space-y-4">
-          {/* Top Row: Meal Type Selection Pills & Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-8">
-              <label className="block text-[11px] font-bold text-secondary uppercase tracking-wider mb-1.5">
-                {t('calories.mealType')}
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                {MEAL_TYPES.map((mType) => {
-                  const conf = MEAL_TYPE_CONFIG[mType] || { icon: '🍽️', label: mType };
-                  const isSelected = formMealType === mType;
-                  const localizedLabel =
-                    mType === 'Breakfast' ? t('calories.breakfast') :
-                      mType === 'Lunch' ? t('calories.lunch') :
-                        mType === 'Dinner' ? t('calories.dinner') :
-                          mType === 'Snack' ? t('calories.snack') : mType;
-                  return (
-                    <button
-                      type="button"
-                      key={mType}
-                      onClick={() => setFormMealType(mType)}
-                      className={`flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl border text-xs font-bold transition-all duration-200 cursor-pointer ${isSelected
-                        ? 'bg-accent/15 border-accent text-accent shadow-xs ring-1 ring-accent/30'
-                        : 'bg-surface hover:bg-subtle border-theme text-secondary hover:text-primary'
-                        }`}
-                    >
-                      <span className="text-sm">{conf.icon}</span>
-                      <span className="truncate">{localizedLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        <ModalForm onSubmit={handleAddMeal}>
+          <Choices
+            label={t('calories.mealType')}
+            as="segment"
+            value={formMealType}
+            onChange={setFormMealType}
+            options={MEAL_TYPES.map((type) => ({ value: type, label: t(`calories.${type.toLowerCase()}`, type) }))}
+          />
 
-            <div className="sm:col-span-4">
-              <DateInput
-                label={t('calories.mealDate')}
-                value={formDate}
-                onChange={setFormDate}
-                required
+          <div className="flex flex-col gap-2.5">
+            <SuggestField
+              label={t('calories.foodSearch')}
+              action={
+                !editingMealId && (
+                  <LabelAction
+                    onClick={() => {
+                      setIsModalOpen(false);
+                      setScanFor({ date: formDate, mealType: formMealType });
+                    }}
+                  >
+                    <ScanLine className="w-4 h-4" aria-hidden="true" />
+                    {t('foodScan.button')}
+                  </LabelAction>
+                )
+              }
+              search
+              required
+              data-autofocus
+              placeholder={t('calories.searchFoodPlaceholder')}
+              value={itemName}
+              onChange={(text) => {
+                setItemName(text);
+                setSelectedFoodItem(null);
+              }}
+              suggestions={suggestions}
+              open={showSuggestions}
+              onOpenChange={setShowSuggestions}
+              onPick={handleSelectFoodItem}
+              loading={searchingSuggestions}
+              custom={`${t('calories.setCustomNutrition')} “${itemName.trim()}”`}
+              onCustom={() => setSelectedFoodItem({ name: itemName.trim() })}
+              renderItem={(food) => (
+                <span className="block min-w-0">
+                  <span className="block text-sm font-semibold text-primary">{food.name}</span>
+                  <span className="block text-[13px] text-muted">
+                    {num(food.caloriesPerUnit || 0)} {t('common.calories')} {perUnit(food.unitType || 'piece')}
+                  </span>
+                </span>
+              )}
+            />
+            {!editingMealId && (
+              <Choices
+                as="strip"
+                value={itemName}
+                onChange={(name) => handleSelectFoodItem(frequentFoods.find((food) => food.name === name))}
+                options={frequentFoods.map((food) => food.name)}
               />
-            </div>
+            )}
           </div>
 
-          {/* Main 2-Column Grid: Left (Food & Portions) | Right (Nutrition & Calculations) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5 items-stretch">
-            {/* Left Column: Food Item Search & Portions */}
-            <div className="space-y-3 flex flex-col justify-between">
-              {/* Autocomplete Food Search Input & Quick Staples */}
-              <div className="space-y-1.5 relative">
-                <div className="flex items-center justify-between">
-                  <label className="block text-[11px] font-bold text-secondary uppercase tracking-wider">
-                    {t('calories.foodSearch')}
-                  </label>
-                  {selectedFoodItem && (
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" />
-                      {selectedFoodItem.source || 'Database'}
-                    </span>
-                  )}
-                </div>
-
-                <div className="relative">
-                  <div className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-secondary z-10">
-                    <Search className="w-4 h-4" />
-                  </div>
-                  <input
-                    type="text"
-                    required
-                    placeholder={t('calories.searchFoodPlaceholder')}
-                    value={itemName}
-                    onChange={(e) => {
-                      setItemName(e.target.value);
-                      setSelectedFoodItem(null);
-                      setShowSuggestions(true);
-                    }}
-                    onFocus={() => {
-                      if (suggestions.length > 0) setShowSuggestions(true);
-                    }}
-                    className="input-base input-with-icon-left input-with-icon-right text-xs py-2"
-                    style={{ paddingLeft: '2.5rem', paddingRight: '2.5rem' }}
-                  />
-                  {itemName && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setItemName('');
-                        setSelectedFoodItem(null);
-                        setShowSuggestions(false);
-                      }}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-secondary hover:text-primary transition-colors cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  {searchingSuggestions && (
-                    <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                      <Logo size="xs" loading={true} />
-                    </div>
-                  )}
-                </div>
-
-                {/* Frequently Added Food / Quick Staples Chips */}
-                <div className="flex items-center gap-1 overflow-x-auto pb-1 no-scrollbar pt-0.5">
-                  <span className="text-[10px] font-bold text-secondary uppercase shrink-0 mr-1 flex items-center gap-1">
-                    <Sparkles className="w-2.5 h-2.5 text-accent" /> {t('calories.staples')}
-                  </span>
-                  {frequentFoods.map((staple) => {
-                    const isCurrent =
-                      selectedFoodItem?.name === staple.name ||
-                      (itemName.trim() && itemName.trim().toLowerCase() === staple.name.toLowerCase());
-                    return (
-                      <button
-                        type="button"
-                        key={staple._id || staple.name}
-                        onClick={() => handleSelectFoodItem(staple)}
-                        className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${isCurrent
-                          ? 'bg-accent/15 border-accent text-accent shadow-xs font-bold'
-                          : 'bg-subtle/70 hover:bg-subtle border-theme text-secondary hover:text-primary'
-                          }`}
-                        title={staple.source ? `${staple.name} • ${staple.source}` : staple.name}
-                      >
-                        <span>{staple.icon || '🍽️'}</span>
-                        <span>{staple.name}</span>
-                        {staple.timesUsed > 1 && (
-                          <span className="text-[9px] px-1 py-0.2 rounded-full bg-accent/20 text-accent font-bold">
-                            {staple.timesUsed}x
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Suggestions Dropdown */}
-                {showSuggestions && suggestions.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full mt-1 bg-surface border border-theme rounded-2xl card-shadow z-40 max-h-52 overflow-y-auto divide-y divide-theme/40 shadow-2xl">
-                    {suggestions.map((food, idx) => (
-                      <div
-                        key={food._id || idx}
-                        onClick={() => handleSelectFoodItem(food)}
-                        className="p-2.5 hover:bg-subtle cursor-pointer flex items-center justify-between text-xs transition-colors group"
-                      >
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-primary group-hover:text-accent transition-colors">{food.name}</span>
-                            {food.category && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-subtle text-secondary border border-theme">
-                                {food.category}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-secondary font-medium">
-                            {food.caloriesPerUnit} kcal / {food.unitType === 'gram' ? '100g' : food.unitType === 'ml' ? '100ml' : food.unitType || 'piece'} · <strong className="text-purple-600 dark:text-purple-400">{food.proteinPerUnit}g P</strong> · <strong className="text-emerald-600 dark:text-emerald-400">{food.carbsPerUnit}g C</strong> · <strong className="text-amber-600 dark:text-amber-400">{food.fatPerUnit}g F</strong>
-                          </span>
-                        </div>
-                        {food.source && (
-                          <span className="text-[9px] px-2 py-0.5 rounded-full bg-surface border border-theme text-secondary shrink-0 font-medium">
-                            {food.source}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-
-                    {itemName.trim().length >= 2 && (
-                      <div
-                        onClick={() => {
-                          setSelectedFoodItem({ name: itemName.trim(), isCustom: true });
-                          setShowSuggestions(false);
-                        }}
-                        className="p-2 bg-accent/5 hover:bg-accent/10 cursor-pointer flex items-center justify-between text-xs text-accent font-bold transition-colors"
-                      >
-                        <span className="flex items-center gap-1.5 text-xs">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          {t('calories.setCustomNutrition')} "{itemName}"
-                        </span>
-                        <Badge variant="primary" size="xs">{t('calories.customItemBadge')}</Badge>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Portion Size & Unit Selection */}
-              <div className="p-3 bg-subtle/40 rounded-2xl border border-theme space-y-2">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-secondary uppercase tracking-wider mb-1">
-                      {t('calories.quantity')} {isPerHundred ? `(in ${unit}s)` : `(${unit}s)`}
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.1"
-                      required
-                      value={quantity}
-                      onChange={(e) => setQuantity(e.target.value)}
-                      placeholder={isPerHundred ? 'e.g. 100' : 'e.g. 1'}
-                      className="input-base text-xs py-1.5"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-secondary uppercase tracking-wider mb-1">
-                      {t('calories.measurementUnit')}
-                    </label>
-                    <select
-                      value={unit}
-                      onChange={(e) => handleUnitChange(e.target.value)}
-                      className="select-base capitalize text-xs py-1.5"
-                    >
-                      {UNITS.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Quick Portion Stepper Chips */}
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 no-scrollbar">
-                  <span className="text-[10px] font-bold text-secondary uppercase shrink-0 mr-1 flex items-center gap-0.5">
-                    <Scale className="w-2.5 h-2.5 text-secondary" /> {t('calories.quickPortion')}
-                  </span>
-                  {quickPortions.map((qVal) => {
-                    const isCurrent = String(quantity) === String(qVal);
-                    return (
-                      <button
-                        type="button"
-                        key={qVal}
-                        onClick={() => setQuantity(qVal)}
-                        className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${isCurrent
-                          ? 'bg-accent border-accent text-white shadow-xs'
-                          : 'bg-surface hover:bg-subtle border-theme text-secondary hover:text-primary'
-                          }`}
-                      >
-                        {qVal}{isPerHundred ? (unit === 'ml' ? 'ml' : 'g') : ''}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+          <div className="flex flex-col gap-2.5">
+            <div className="grid grid-cols-2 gap-3">
+              <NumberField label={t('calories.quantity')} min={0.1} stepBy={isPerHundred ? 10 : 0.5} required value={quantity} onChange={setQuantity} placeholder={isPerHundred ? '100' : '1'} />
+              <Field label={t('calories.measurementUnit')}>
+                <select value={unit} onChange={(e) => handleUnitChange(e.target.value)} className="select-base">
+                  {[...new Set([...UNITS, unit])].map((u) => <option key={u} value={u}>{t(`form.units.${u}`, u)}</option>)}
+                </select>
+              </Field>
             </div>
-
-            {/* Right Column: Nutritional Baseline & Calculated Portion HUD */}
-            <div className="space-y-3 flex flex-col justify-between">
-              {/* Unit Baseline Values (Micro Macro Cards) */}
-              <div className="p-3 bg-subtle/40 rounded-2xl border border-theme space-y-2">
-                <div className="flex items-center justify-between flex-wrap gap-1">
-                  <div className="flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-accent" />
-                    <span className="text-[10px] font-extrabold text-secondary uppercase tracking-wider">
-                      {t('calories.nutritionalBaseline')} {isPerHundred ? `(per 100 ${unit})` : `(per 1 ${unit})`}
-                    </span>
-                  </div>
-                  {atwaterCalculatedCalories > 0 && Number(calPerUnit) !== atwaterCalculatedCalories && (
-                    <button
-                      type="button"
-                      onClick={() => setCalPerUnit(atwaterCalculatedCalories)}
-                      className="text-[10px] text-accent hover:underline font-bold flex items-center gap-0.5 cursor-pointer bg-accent/10 px-1.5 py-0.5 rounded-md border border-accent/20"
-                      title="Auto-calculate calories"
-                    >
-                      <Sparkles className="w-2.5 h-2.5" />
-                      {atwaterCalculatedCalories} kcal
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-4 gap-1.5">
-                  {/* Calories */}
-                  <div className="p-2 rounded-xl bg-surface border-amber-500/20 shadow-xs flex flex-col justify-between">
-                    <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
-                      <Flame className="w-2.5 h-2.5" /> Cal
-                    </span>
-                    <input
-                      type="number"
-                      value={calPerUnit}
-                      onChange={(e) => setCalPerUnit(e.target.value)}
-                      placeholder={atwaterCalculatedCalories ? `${atwaterCalculatedCalories}` : '100'}
-                      className="w-full bg-subtle/60 border border-theme rounded-lg px-1.5 py-1 text-xs font-bold text-primary focus:outline-none focus:border-amber-500 mt-1"
-                    />
-                  </div>
-
-                  {/* Protein */}
-                  <div className="p-2 rounded-xl bg-surface border-indigo-500/20 shadow-xs flex flex-col justify-between">
-                    <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 flex items-center gap-0.5">
-                      <Dumbbell className="w-2.5 h-2.5" /> Prot
-                    </span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={proteinPerUnit}
-                      onChange={(e) => setProteinPerUnit(e.target.value)}
-                      placeholder="5"
-                      className="w-full bg-subtle/60 border border-theme rounded-lg px-1.5 py-1 text-xs font-bold text-indigo-600 dark:text-indigo-400 focus:outline-none focus:border-indigo-500 mt-1"
-                    />
-                  </div>
-
-                  {/* Carbs */}
-                  <div className="p-2 rounded-xl bg-surface border-emerald-500/20 shadow-xs flex flex-col justify-between">
-                    <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-0.5">
-                      <Zap className="w-2.5 h-2.5" /> Carb
-                    </span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={carbsPerUnit}
-                      onChange={(e) => setCarbsPerUnit(e.target.value)}
-                      placeholder="10"
-                      className="w-full bg-subtle/60 border border-theme rounded-lg px-1.5 py-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 focus:outline-none focus:border-emerald-500 mt-1"
-                    />
-                  </div>
-
-                  {/* Fat */}
-                  <div className="p-2 rounded-xl bg-surface border-amber-500/20 shadow-xs flex flex-col justify-between">
-                    <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
-                      <Droplets className="w-2.5 h-2.5" /> Fat
-                    </span>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={fatPerUnit}
-                      onChange={(e) => setFatPerUnit(e.target.value)}
-                      placeholder="2"
-                      className="w-full bg-subtle/60 border border-theme rounded-lg px-1.5 py-1 text-xs font-bold text-amber-600 dark:text-amber-400 focus:outline-none focus:border-amber-500 mt-1"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Live Calculated Portion HUD */}
-              <div className="p-3 bg-gradient-to-br from-surface to-subtle rounded-2xl border border-theme shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <Scale className="w-3.5 h-3.5 text-accent" />
-                    <span className="text-[10px] font-bold text-secondary uppercase tracking-wider">
-                      {t('calories.calculatedPortion')}
-                    </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent/10 text-accent font-extrabold border border-accent/20">
-                      {quantity || (isPerHundred ? 100 : 1)} {unit}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="text-xl font-black text-primary tracking-tight">
-                      {liveItemCalories}
-                    </span>
-                    <span className="text-[11px] font-bold text-secondary">{t('common.calories')}</span>
-                  </div>
-                </div>
-
-                {/* Macro Badges 3-col */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="p-1.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 uppercase">{t('calories.protein')}</span>
-                    <span className="text-xs font-black text-indigo-700 dark:text-indigo-300">{liveItemProtein}g</span>
-                  </div>
-                  <div className="p-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400 uppercase">{t('calories.carbs')}</span>
-                    <span className="text-xs font-black text-emerald-700 dark:text-emerald-300">{liveItemCarbs}g</span>
-                  </div>
-                  <div className="p-1.5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex flex-col items-center justify-center">
-                    <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400 uppercase">{t('calories.fat')}</span>
-                    <span className="text-xs font-black text-amber-700 dark:text-amber-300">{liveItemFat}g</span>
-                  </div>
-                </div>
-
-                {/* Macro Distribution Ratio Progress Bar */}
-                {portionMacroSplit.totalCal > 0 && (
-                  <div className="space-y-1 pt-0.5">
-                    <div className="h-1.5 w-full bg-subtle rounded-full overflow-hidden flex shadow-inner">
-                      <div
-                        style={{ width: `${portionMacroSplit.proteinPct}%` }}
-                        className="h-full bg-indigo-500 transition-all duration-300"
-                      />
-                      <div
-                        style={{ width: `${portionMacroSplit.carbsPct}%` }}
-                        className="h-full bg-emerald-500 transition-all duration-300"
-                      />
-                      <div
-                        style={{ width: `${portionMacroSplit.fatPct}%` }}
-                        className="h-full bg-amber-500 transition-all duration-300"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[9px] font-bold text-secondary px-0.5">
-                      <span className="text-indigo-600 dark:text-indigo-400">
-                        {portionMacroSplit.proteinPct}% {t('calories.protein')}
-                      </span>
-                      <span className="text-emerald-600 dark:text-emerald-400">
-                        {portionMacroSplit.carbsPct}% {t('calories.carbs')}
-                      </span>
-                      <span className="text-amber-600 dark:text-amber-400">
-                        {portionMacroSplit.fatPct}% {t('calories.fat')}
-                      </span>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <Choices as="strip" value={Number(quantity)} onChange={(q) => setQuantity(String(q))} options={quickPortions.map((q) => ({ value: q, label: num(q) }))} />
           </div>
 
-          <div className="flex justify-end gap-3 pt-3 border-t border-subtle">
-            <Button variant="secondary" onClick={() => setIsModalOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" loading={saving}>
-              {editingMealId ? t('calories.updateMeal') : t('calories.saveMeal')}
-            </Button>
+          <div className="p-4 rounded-[20px] bg-subtle flex flex-col gap-3">
+            <p className="text-sm font-semibold text-secondary">
+              {t('calories.nutritionalBaseline')} <span className="font-normal text-muted">({perUnit(unit)})</span>
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <NumberField label={t('calories.caloriesLabel')} value={calPerUnit} onChange={setCalPerUnit} placeholder={String(atwaterCalculatedCalories)} />
+              <NumberField label={t('calories.protein')} unit="g" value={proteinPerUnit} onChange={setProteinPerUnit} placeholder="0" />
+              <NumberField label={t('calories.carbs')} unit="g" value={carbsPerUnit} onChange={setCarbsPerUnit} placeholder="0" />
+              <NumberField label={t('calories.fat')} unit="g" value={fatPerUnit} onChange={setFatPerUnit} placeholder="0" />
+            </div>
+            {calPerUnit !== '' && atwaterCalculatedCalories > 0 && Math.abs(Number(calPerUnit) - atwaterCalculatedCalories) > atwaterCalculatedCalories * 0.15 && (
+              <LabelAction onClick={() => setCalPerUnit(String(atwaterCalculatedCalories))}>
+                {t('form.workedOut').replace('{n}', num(atwaterCalculatedCalories))}
+              </LabelAction>
+            )}
           </div>
-        </form>
+
+          <Summary
+            tone="coral"
+            label={`${t('calories.calculatedPortion')} (${num(Number(quantity) || (isPerHundred ? 100 : 1))} ${unitName})`}
+            value={num(liveItemCalories)}
+            unit={t('common.calories')}
+            note={`${t('calories.protein')} ${num(liveItemProtein)} g · ${t('calories.carbs')} ${num(liveItemCarbs)} g · ${t('calories.fat')} ${num(liveItemFat)} g`}
+          />
+
+          <DateInput label={t('calories.mealDate')} value={formDate} onChange={setFormDate} required />
+
+          <ModalFooter submitLabel={editingMealId ? t('settings.saveChanges') : undefined} />
+        </ModalForm>
       </Modal>
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={!!deleteId}
-        onClose={() => setDeleteId(null)}
-        title={t('calories.deleteMealTitle')}
-        subtitle={t('common.confirmDeleteDesc')}
-      >
-        <div className="space-y-4 pt-2">
-          <p className="text-sm text-secondary">
-            {t('calories.deleteMealDesc')}
-          </p>
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => setDeleteId(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="danger" size="sm" onClick={handleDeleteMeal}>
-              {t('common.delete')}
-            </Button>
-          </div>
-        </div>
-      </Modal>
+      {/* Food photo scanner: nothing is logged until the user confirms the estimate */}
+      {scanFor && (
+        <FoodScanModal
+          user={user}
+          initialDate={scanFor.date}
+          initialMealType={scanFor.mealType}
+          onClose={() => setScanFor(null)}
+          onSaved={(done) => {
+            if (done) {
+              setScanFor(null);
+              notifyCreated('Meal', t('foodScan.added'));
+            }
+            fetchData(false);
+          }}
+        />
+      )}
 
       {/* Body Calorie Budget & Macro Calculator Modal */}
       <CalorieCalculatorModal

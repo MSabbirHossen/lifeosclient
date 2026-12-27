@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
 import { translations, getTranslation, SUPPORTED_LANGUAGES } from '../i18n';
+import { PREFERENCES_APPLIED, notePreference } from '../utils/preferences';
 
 const LanguageContext = createContext(null);
 
@@ -26,6 +27,9 @@ export const LanguageProvider = ({ children }) => {
 
   const direction = currentLangObj.dir || 'ltr';
 
+  // Date helpers read the language from <html lang> while the pages render.
+  if (document.documentElement.lang !== language) document.documentElement.lang = language;
+
   // Apply direction and lang attributes to documentElement
   useEffect(() => {
     document.documentElement.lang = language;
@@ -51,8 +55,20 @@ export const LanguageProvider = ({ children }) => {
 
   const setLanguage = useCallback((newLang) => {
     if (['en', 'bn', 'ar'].includes(newLang)) {
+      localStorage.setItem('lifeos_language', newLang);
       setLanguageState(newLang);
+      notePreference('language');
     }
+  }, []);
+
+  // Chosen on another device.
+  useEffect(() => {
+    const reload = () => {
+      const saved = localStorage.getItem('lifeos_language');
+      if (['en', 'bn', 'ar'].includes(saved)) setLanguageState(saved);
+    };
+    window.addEventListener(PREFERENCES_APPLIED, reload);
+    return () => window.removeEventListener(PREFERENCES_APPLIED, reload);
   }, []);
 
   const t = useCallback(

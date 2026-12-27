@@ -1,16 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../context/LanguageContext';
-import { PageHeader } from '../components/PageHeader';
+import { Tile, Big, Meta, Bar, BentoHeader } from '../components/Bento';
+import { pill } from '../components/bentoStyles';
+import { formatLongDate, formatNumber } from '../utils/hijri';
 import { Card } from '../components/Card';
-import { StatCard } from '../components/StatCard';
-import { Button } from '../components/Button';
-import { Modal } from '../components/Modal';
+import { Modal, ModalFooter, ModalForm } from '../components/Modal';
+import { Choices, Field, NumberField } from '../components/FormKit';
 import { EmptyState } from '../components/EmptyState';
 import { Badge } from '../components/Badge';
 import { LoadingScreen } from '../components/LoadingScreen';
 import api from '../utils/api';
+import { useSyncRefresh } from '../hooks/useSyncRefresh';
 import { notifyCreated, notifyUpdated, notifyDeleted, notifyError, confirmDelete, notifyGuestAction } from '../utils/alerts';
 import { useAuth } from '../context/AuthContext';
+import { toggle } from '../config/moods';
 import { DateInput } from '../components/DateInput';
 import {
   Target,
@@ -18,20 +21,16 @@ import {
   Trash2,
   Edit2,
   Calendar,
-  Layers,
-  Sparkles,
   CheckCircle2,
   TrendingUp,
-  Flame,
   Check,
-  Search,
-  Link2,
 } from 'lucide-react';
 
 const CATEGORIES = ['Health', 'Career', 'Learning', 'Spiritual', 'Financial', 'Personal'];
 
 export const GoalsTracker = () => {
-  const { t, isRTL } = useLanguage();
+  const { t, language } = useLanguage();
+  const num = (n) => formatNumber(n, language);
   const { user } = useAuth();
   const [goals, setGoals] = useState([]);
   const [availableHabits, setAvailableHabits] = useState([]);
@@ -44,7 +43,6 @@ export const GoalsTracker = () => {
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingGoalId, setEditingGoalId] = useState(null);
-  const [deleteId, setDeleteId] = useState(null);
 
   // Form State
   const [title, setTitle] = useState('');
@@ -56,8 +54,8 @@ export const GoalsTracker = () => {
   const [linkedHabits, setLinkedHabits] = useState([]);
   const [habitSearch, setHabitSearch] = useState('');
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const [goalsRes, habitsRes] = await Promise.all([
         api.get('/goals'),
@@ -75,6 +73,7 @@ export const GoalsTracker = () => {
   useEffect(() => {
     fetchData();
   }, []);
+  useSyncRefresh(() => fetchData(false));
 
   const openCreateModal = () => {
     setEditingGoalId(null);
@@ -106,15 +105,14 @@ export const GoalsTracker = () => {
     setIsModalOpen(true);
   };
 
-  const handleCreateGoal = async (e) => {
-    e.preventDefault();
+  const handleCreateGoal = async () => {
     if (!title.trim()) return;
 
     const payload = {
       title: title.trim(),
       type,
       category,
-      targetDate: targetDate || undefined,
+      targetDate,
       targetCompletions: Number(targetCompletions) || 30,
       description: description.trim(),
       linkedHabits,
@@ -130,10 +128,10 @@ export const GoalsTracker = () => {
       };
       if (editingGoalId) {
         setGoals((prev) => prev.map((g) => (g._id === editingGoalId ? mockGoal : g)));
-        notifyGuestAction('Goal', 'updated');
+        notifyGuestAction();
       } else {
         setGoals((prev) => [mockGoal, ...prev]);
-        notifyGuestAction('Goal', 'created');
+        notifyGuestAction();
       }
       setIsModalOpen(false);
       setEditingGoalId(null);
@@ -170,37 +168,29 @@ export const GoalsTracker = () => {
     }
   };
 
-  const handleToggleHabitSelection = (habitId) => {
-    setLinkedHabits((prev) =>
-      prev.includes(habitId) ? prev.filter((id) => id !== habitId) : [...prev, habitId]
-    );
-  };
-
-  const handleDeleteGoal = async (goalId) => {
-    const targetId = goalId || deleteId;
-    if (!targetId) return;
-
-    const isConfirmed = await confirmDelete('Goal');
+  const handleDeleteGoal = async (targetId) => {
+    const isConfirmed = await confirmDelete('goal', goals.find((g) => g._id === targetId)?.title);
     if (!isConfirmed) return;
 
     setGoals((prev) => prev.filter((g) => g._id !== targetId));
 
     if (!user) {
-      notifyGuestAction('Goal', 'deleted');
-      setDeleteId(null);
+      notifyGuestAction();
       return;
     }
 
     try {
       await api.delete(`/goals/${targetId}`);
       notifyDeleted('Goal');
-      setDeleteId(null);
       fetchData();
     } catch (err) {
       console.error('Failed to delete goal', err);
       notifyError(err, 'Failed to delete goal');
     }
   };
+
+  const search = habitSearch.trim().toLowerCase();
+  const shownHabits = availableHabits.filter((h) => h.name.toLowerCase().includes(search));
 
   const filteredGoals = goals.filter((g) => {
     if (filterType === 'all') return true;
@@ -217,51 +207,42 @@ export const GoalsTracker = () => {
 
   return (
     <div className="space-y-6 sm:space-y-8 animate-fade-in">
-      <PageHeader
-        category={t('nav.goals', 'Vision & Long-Term Targets')}
-        title={t('goals.title', 'Goals & Milestones')}
-        description={t('goals.subtitle', 'Set high-impact Objectives & Key Results (OKRs) and track progress milestones.')}
-        action={
-          <Button variant="gradient" size="md" icon={Plus} onClick={() => setIsModalOpen(true)}>
-            {t('goals.addGoal', 'New Goal')}
-          </Button>
+      <BentoHeader
+        title={t('growth.goalsTitle', 'Goals')}
+        subtitle={t('growth.goalsSubtitle', 'What you are working towards.')}
+        actions={
+          <button type="button" onClick={openCreateModal} className={`${pill.base} ${pill.primary} rounded-full`}>
+            <Plus className="w-4 h-4" aria-hidden="true" />
+            {t('goals.addGoal', 'New goal')}
+          </button>
         }
       />
 
-      {/* Top Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5">
-        <StatCard
-          title="Active Goals"
-          value={goals.length}
-          subtitle="Target objectives"
-          icon={Target}
-          color="indigo"
-        />
-        <StatCard
-          title="Average Progress"
-          value={`${avgProgress}%`}
-          subtitle="Overall completion rate"
-          icon={TrendingUp}
-          color="emerald"
-        />
-        <StatCard
-          title="Achieved Milestones"
-          value={achievedCount}
-          subtitle="100% completed goals"
-          icon={CheckCircle2}
-          color="purple"
-        />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Tile tone="indigo" title={t('growth.avgProgress', 'Average progress')} className="col-span-2">
+          <Big className="text-[3rem]">{num(avgProgress)}%</Big>
+          <Bar value={avgProgress / 100} height={12} label={t('growth.avgProgress', 'Average progress')} />
+          <Meta>{t('growth.acrossGoals', 'Across {n} goals').replace('{n}', num(goals.length))}</Meta>
+        </Tile>
+        <Tile title={t('growth.activeGoals', 'Active goals')}>
+          <Big>{num(goals.length - achievedCount)}</Big>
+          <Meta className="mt-auto text-muted">{t('growth.inProgress', 'Still in progress')}</Meta>
+        </Tile>
+        <Tile tone="teal" title={t('growth.achieved', 'Achieved')}>
+          <Big>{num(achievedCount)}</Big>
+          <Meta className="mt-auto">{t('growth.achievedHint', 'Goals at 100%')}</Meta>
+        </Tile>
       </div>
 
       {/* Goals Filter Tabs & Grid */}
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
-          <div className="flex bg-subtle p-1 rounded-xl border border-theme">
+          <div className="flex bg-surface card-shadow p-1 rounded-full">
             <button
               onClick={() => setFilterType('all')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              className={`h-9 px-4 text-[13px] font-semibold rounded-full transition-colors cursor-pointer ${
                 filterType === 'all'
-                  ? 'bg-surface text-primary card-shadow'
+                  ? 'bg-accent text-[var(--color-on-accent)]'
                   : 'text-secondary hover:text-primary'
               }`}
             >
@@ -269,9 +250,9 @@ export const GoalsTracker = () => {
             </button>
             <button
               onClick={() => setFilterType('short_term')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              className={`h-9 px-4 text-[13px] font-semibold rounded-full transition-colors cursor-pointer ${
                 filterType === 'short_term'
-                  ? 'bg-surface text-primary card-shadow'
+                  ? 'bg-accent text-[var(--color-on-accent)]'
                   : 'text-secondary hover:text-primary'
               }`}
             >
@@ -279,20 +260,20 @@ export const GoalsTracker = () => {
             </button>
             <button
               onClick={() => setFilterType('long_term')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+              className={`h-9 px-4 text-[13px] font-semibold rounded-full transition-colors cursor-pointer ${
                 filterType === 'long_term'
-                  ? 'bg-surface text-primary card-shadow'
+                  ? 'bg-accent text-[var(--color-on-accent)]'
                   : 'text-secondary hover:text-primary'
               }`}
             >
               Long-Term
             </button>
           </div>
-          <span className="text-xs font-semibold text-secondary">{filteredGoals.length} goals</span>
+          <span className="text-xs font-semibold text-secondary">{num(filteredGoals.length)} {filteredGoals.length === 1 ? 'goal' : 'goals'}</span>
         </div>
 
         {loading ? (
-          <LoadingScreen fullScreen={false} message="Loading goals & milestones..." size="md" />
+          <LoadingScreen fullScreen={false} size="md" />
         ) : filteredGoals.length === 0 ? (
           <EmptyState
             icon={Target}
@@ -307,21 +288,33 @@ export const GoalsTracker = () => {
               <Card
                 key={goal._id}
                 hover
+                bottomMeta={
+                  goal.targetDate && (
+                    <span className="flex items-center gap-1.5 text-[13px] text-secondary font-medium">
+                      <Calendar className="w-3.5 h-3.5 text-muted shrink-0" aria-hidden="true" />
+                      {t('goals.targetDate')}: {formatLongDate(goal.targetDate.slice(0, 10), language, { day: 'numeric', month: 'short', year: 'numeric' })}
+                    </span>
+                  )
+                }
                 bottomAction={
                   <div className="flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => handleEditGoal(goal)}
-                      className="p-1.5 rounded-lg bg-surface border border-theme text-secondary hover:text-accent hover:border-accent/40 hover:bg-accent/10 shadow-xs transition-all cursor-pointer"
+                      className="icon-btn"
                       title={t('common.edit')}
+                      aria-label={t('common.edit')}
                     >
-                      <Edit2 className="w-3.5 h-3.5" />
+                      <Edit2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => handleDeleteGoal(goal._id)}
-                      className="p-1.5 rounded-lg bg-surface border border-theme text-secondary hover:text-rose-600 hover:border-rose-500/40 hover:bg-rose-500/10 shadow-xs transition-all cursor-pointer"
+                      className="icon-btn icon-btn-danger"
                       title={t('common.delete')}
+                      aria-label={t('common.delete')}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 }
@@ -353,14 +346,14 @@ export const GoalsTracker = () => {
                       </span>
                       <span className="text-accent font-extrabold">{goal.progressPercent || 0}%</span>
                     </div>
-                    <div className="w-full h-2.5 bg-subtle rounded-full overflow-hidden border border-theme">
+                    <div className="w-full h-2.5 bg-subtle rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-indigo-500 to-purple-600 rounded-full transition-all duration-500"
+                        className="h-full bg-accent rounded-full transition-all duration-500"
                         style={{ width: `${goal.progressPercent || 0}%` }}
                       />
                     </div>
                     {goal.targetCompletions && (
-                      <div className="flex items-center justify-between text-[11px] text-secondary font-medium">
+                      <div className="flex items-center justify-between text-[13px] text-secondary font-medium">
                         <span>{t('goals.habitConsistency')}</span>
                         <span>{goal.totalCompletedCount || 0} / {goal.targetCompletions || 30} {t('common.days')}</span>
                       </div>
@@ -370,7 +363,7 @@ export const GoalsTracker = () => {
                   {/* Linked Habits Status */}
                   {goal.linkedHabitIds && goal.linkedHabitIds.length > 0 && (
                     <div className="pt-2 border-t border-subtle space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-bold">
+                      <div className="flex items-center justify-between text-[13px] font-bold">
                         <span className="text-secondary flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3 text-emerald-500" />
                           {t('goals.todaysLinkedHabits')}
@@ -386,7 +379,7 @@ export const GoalsTracker = () => {
                           return (
                             <span
                               key={hId}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-xl text-xs font-bold border ${
                                 isDoneToday
                                   ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
                                   : 'bg-subtle text-secondary border-theme'
@@ -401,12 +394,6 @@ export const GoalsTracker = () => {
                     </div>
                   )}
 
-                  {goal.targetDate && (
-                    <div className="flex items-center gap-1.5 text-xs text-secondary font-medium pt-2 border-t border-subtle">
-                      <Calendar className="w-3.5 h-3.5 text-muted shrink-0" />
-                      <span>{t('goals.targetDate')}: {goal.targetDate}</span>
-                    </div>
-                  )}
                 </div>
               </Card>
             ))}
@@ -415,206 +402,58 @@ export const GoalsTracker = () => {
       </div>
 
       {/* Goal Creator / Editor Modal */}
-      <Modal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        title={editingGoalId ? `${t('common.edit')} ${t('goals.title')}` : t('goals.addGoal')}
-        subtitle={editingGoalId ? 'Update targets and linked habits' : 'Set clear targets and link daily habits to auto-track progress'}
-        maxWidth="max-w-4xl"
-      >
-        <form onSubmit={handleCreateGoal} className="space-y-4 pb-1">
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-            {/* Left Column: Core Goal Details */}
-            <div className="md:col-span-6 space-y-3.5">
-              <div>
-                <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1.5">
-                  {t('goals.goalTitle', 'Goal Title')}
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Reach 70kg target weight, Master React & Node.js"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="input-base text-xs"
-                />
-              </div>
+      <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingGoalId ? t('goals.editGoal') : t('goals.addGoal')} icon={Target} size="md">
+        <ModalForm onSubmit={handleCreateGoal}>
+          <Field label={t('goals.goalTitle', 'Goal')}>
+            <input type="text" required placeholder={t('form.goalPlaceholder')} value={title} onChange={(e) => setTitle(e.target.value)} className="input-base" data-autofocus />
+          </Field>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1.5">
-                    {t('goals.horizonType')}
-                  </label>
-                  <select
-                    value={type}
-                    onChange={(e) => setType(e.target.value)}
-                    className="select-base text-xs"
-                  >
-                    <option value="short_term">{t('goals.shortTerm')}</option>
-                    <option value="long_term">{t('goals.longTerm')}</option>
-                  </select>
-                </div>
+          <Choices label={t('common.category')} value={category} onChange={setCategory} options={CATEGORIES} />
 
-                <div>
-                  <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1.5">
-                    {t('common.category')}
-                  </label>
-                  <select
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="select-base text-xs"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+          <Choices
+            label={t('goals.horizonType')}
+            as="segment"
+            value={type}
+            onChange={setType}
+            options={[
+              { value: 'short_term', label: t('goals.shortTerm') },
+              { value: 'long_term', label: t('goals.longTerm') },
+            ]}
+          />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <DateInput
-                  label={t('goals.targetDate')}
-                  value={targetDate}
-                  onChange={setTargetDate}
-                  required
-                />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-5">
+            <DateInput label={t('goals.targetDate')} optional value={targetDate} onChange={setTargetDate} quickToday={false} />
+            <NumberField label={t('form.goalDays')} unit={t('form.days')} stepBy={5} min={1} max={365} step="1" inputMode="numeric" value={targetCompletions} onChange={setTargetCompletions} />
+          </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1.5">
-                    {t('goals.targetDays')}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="365"
-                    value={targetCompletions}
-                    onChange={(e) => setTargetCompletions(e.target.value)}
-                    className="input-base text-xs"
-                    placeholder="e.g. 30"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-secondary uppercase tracking-wider mb-1">
-                  {t('common.notes')} ({t('common.optional')})
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Why this goal matters and strategic approach..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className="textarea-base text-xs min-h-[60px]"
-                />
-              </div>
+          {availableHabits.length === 0 ? (
+            <p className="p-4 rounded-[20px] bg-subtle text-sm text-secondary">{t('goals.noHabitsToLink')}</p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {availableHabits.length > 6 && (
+                <Field label={t('form.searchHabits')}>
+                  <input type="search" value={habitSearch} onChange={(e) => setHabitSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()} className="input-base" data-untracked />
+                </Field>
+              )}
+              <Choices
+                label={linkedHabits.length ? `${t('goals.linkHabits')} (${num(linkedHabits.length)})` : t('goals.linkHabits')}
+                optional={!linkedHabits.length}
+                as="cards"
+                columns="sm:grid-cols-2"
+                value={linkedHabits}
+                onChange={(id) => setLinkedHabits(toggle(linkedHabits, id))}
+                options={shownHabits.map((h) => ({ value: h._id, label: h.name, desc: h.category }))}
+                hint={shownHabits.length ? undefined : t('form.noHabitFound')}
+              />
             </div>
+          )}
 
-            {/* Right Column: Connected Habits */}
-            <div className="md:col-span-6 space-y-3 p-3.5 rounded-2xl bg-subtle/40 border border-theme flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold text-secondary uppercase tracking-wider flex items-center gap-1.5">
-                    <Link2 className="w-3.5 h-3.5 text-accent" /> {t('goals.linkHabits')}
-                  </label>
-                  <span className="text-[11px] text-muted font-bold">
-                    {linkedHabits.length} {t('goals.linkedHabitsCount')}
-                  </span>
-                </div>
+          <Field label={t('common.notes')} optional>
+            <textarea rows={2} placeholder={t('form.anythingToRemember')} value={description} onChange={(e) => setDescription(e.target.value)} className="textarea-base" />
+          </Field>
 
-                {availableHabits.length === 0 ? (
-                  <p className="text-xs text-muted italic p-4 text-center">
-                    {t('goals.noHabitsToLink')}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="relative">
-                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none z-10" />
-                      <input
-                        type="text"
-                        placeholder="Search habits to connect..."
-                        value={habitSearch}
-                        onChange={(e) => setHabitSearch(e.target.value)}
-                        className="input-base input-with-icon-left py-1.5 text-xs"
-                        style={{ paddingLeft: '2.5rem' }}
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-1.5 max-h-[190px] overflow-y-auto pr-1">
-                      {availableHabits
-                        .filter((h) => h.name.toLowerCase().includes(habitSearch.toLowerCase()))
-                        .map((habit) => {
-                          const isSelected = linkedHabits.includes(habit._id);
-                          return (
-                            <div
-                              key={habit._id}
-                              onClick={() => handleToggleHabitSelection(habit._id)}
-                              className={`flex items-center justify-between p-2 rounded-xl border transition-all cursor-pointer select-none text-xs ${
-                                isSelected
-                                  ? 'bg-accent/10 border-accent text-primary font-bold shadow-xs'
-                                  : 'bg-surface border-theme text-secondary hover:text-primary hover:border-theme'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0 pr-2">
-                                <input
-                                  type="checkbox"
-                                  checked={isSelected}
-                                  onChange={() => {}}
-                                  className="accent-indigo-600 rounded shrink-0 cursor-pointer"
-                                />
-                                <div className="truncate">
-                                  <span className="truncate block font-semibold">{habit.name}</span>
-                                  <span className="text-[10px] text-secondary font-normal">{habit.category}</span>
-                                </div>
-                              </div>
-                              {(habit.streak || habit.currentStreak) > 0 && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-500 shrink-0">
-                                  <Flame className="w-2.5 h-2.5 fill-amber-500/20" />
-                                  {habit.streak || habit.currentStreak}d
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-3 border-subtle border-t mt-1">
-            <Button variant="secondary" onClick={() => setIsModalOpen(false)}>
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary">
-              {editingGoalId ? t('common.update') : t('common.create')}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={!!deleteId}
-        onClose={() => setDeleteId(null)}
-        title={t('common.confirmDeleteTitle')}
-        subtitle={t('common.confirmDeleteDesc')}
-      >
-        <div className="space-y-4">
-          <p className="text-sm text-secondary">
-            {t('goals.deleteGoalDesc')}
-          </p>
-          <div className="flex justify-end gap-3 pt-3 border-t border-subtle">
-            <Button variant="secondary" onClick={() => setDeleteId(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button variant="danger" onClick={handleDeleteGoal}>
-              {t('common.delete')}
-            </Button>
-          </div>
-        </div>
+          <ModalFooter submitLabel={editingGoalId ? t('settings.saveChanges') : t('common.create')} />
+        </ModalForm>
       </Modal>
     </div>
   );
